@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>J.A.R.V.I.S.</title>
+<meta name="claude:search" content="A Jarvis-style AI assistant with a glowing blue HUD look. Talk or type to it, and it answers out loud. It also tells the time, runs timers, and can look things up on the web. Similar to Iron Man's J.A.R.V.I.S.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#030b14">
+<style>
+:root{color-scheme:dark;--bg:#030b14;--cy:#38d6ff;--dim:#7fb6c9;--card:#08202e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--cy);font-family:"Rajdhani","Segoe UI",system-ui,sans-serif}
+body{display:flex;flex-direction:column;background:radial-gradient(circle at 50% 18%,#0a3550 0%,var(--bg) 60%)}
+header{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;letter-spacing:.25em;font-size:13px;color:var(--dim)}
+#clock{font-size:20px;color:var(--cy);letter-spacing:.1em}
+.core{position:relative;width:110px;height:110px;margin:4px auto 10px;flex:none}
+.core i{position:absolute;inset:0;border-radius:50%;border:2px solid var(--cy);opacity:.8}
+.core i:nth-child(1){animation:spin 8s linear infinite;border-style:dashed}
+.core i:nth-child(2){inset:14px;animation:spin 5s linear infinite reverse;border-color:#1b8fb0;border-top-color:transparent}
+.core i:nth-child(3){inset:34px;background:radial-gradient(#9cecff,#1aa6d1 60%,transparent 70%);border:0;box-shadow:0 0 28px var(--cy);animation:pulse 2.4s ease-in-out infinite}
+.core.live i:nth-child(3){animation-duration:.6s}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{50%{transform:scale(.8);opacity:.6}}
+#status{text-align:center;font-size:12px;letter-spacing:.3em;color:var(--dim);min-height:16px}
+#log{flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:88%;padding:9px 13px;border-radius:12px;line-height:1.4;font-size:16px;white-space:pre-wrap;word-wrap:break-word}
+.u{align-self:flex-end;background:#0d3a52;color:#d8f6ff}
+.j{align-self:flex-start;background:var(--card);border:1px solid #17506b;color:#b9efff}
+.src{display:block;font-size:12px;color:var(--dim);margin-top:6px}
+.src a{color:var(--cy)}
+#timers{padding:0 14px;display:flex;gap:8px;flex-wrap:wrap}
+.t{border:1px solid var(--cy);border-radius:20px;padding:3px 12px;font-size:14px}
+form{display:flex;gap:8px;padding:10px 12px 12px;align-items:center}
+input{flex:1;min-width:0;background:var(--card);border:1px solid #17506b;border-radius:24px;color:#e6fbff;font-size:16px;padding:12px 16px;outline:none}
+input:focus{border-color:var(--cy)}
+button{flex:none;width:46px;height:46px;border-radius:50%;border:1.5px solid var(--cy);background:transparent;color:var(--cy);font-size:18px;cursor:pointer}
+button.on{background:var(--cy);color:#001018}
+#tts{width:auto;padding:0 10px;font-size:12px;border-radius:20px;height:30px}
+</style>
+</head>
+<body>
+<header><span>J.A.R.V.I.S.</span><span id="clock">--:--</span><button id="tts" type="button">VOICE ON</button></header>
+<div class="core" id="core"><i></i><i></i><i></i></div>
+<div id="status">ONLINE</div>
+<div id="timers"></div>
+<div id="log"></div>
+<form id="f">
+  <button type="button" id="mic" aria-label="Talk">🎤</button>
+  <input id="q" placeholder="Ask me anything, sir…" autocomplete="off" enterkeyhint="send">
+  <button type="submit" aria-label="Send">➤</button>
+</form>
+<script>
+const $=id=>document.getElementById(id);
+const log=$('log'),q=$('q'),mic=$('mic'),core=$('core'),status=$('status');
+let voiceOn=true,sample=null,dict=null,history=[],timers=[],rec=null,listening=false;
+
+// Clock
+setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})},1000);
+$('clock').textContent=new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+
+function add(text,cls,sources){
+  const d=document.createElement('div');d.className='m '+cls;d.textContent=text;
+  if(sources&&sources.length){const s=document.createElement('span');s.className='src';
+    sources.slice(0,3).forEach(x=>{if(/^https?:\/\//.test(x.url)){const a=document.createElement('a');a.href=x.url;a.target='_blank';a.rel='noopener';a.textContent=(x.title||x.url)+' ';s.appendChild(a)}});
+    d.appendChild(s)}
+  log.appendChild(d);log.scrollTop=log.scrollHeight;return d;
+}
+function speak(t){
+  if(!voiceOn||!window.speechSynthesis)return;
+  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/[*_#`]/g,''));u.rate=1.02;
+    u.onstart=()=>core.classList.add('live');u.onend=()=>core.classList.remove('live');speechSynthesis.speak(u)}catch(e){}
+}
+function say(t,src){add(t,'j',src);speak(t)}
+$('tts').onclick=()=>{voiceOn=!voiceOn;$('tts').textContent=voiceOn?'VOICE ON':'VOICE OFF';if(!voiceOn&&window.speechSynthesis)speechSynthesis.cancel()};
+
+// Timers
+function renderTimers(){
+  $('timers').innerHTML='';
+  timers.forEach(t=>{const e=document.createElement('span');e.className='t';
+    const s=Math.max(0,Math.round((t.end-Date.now())/1000));
+    e.textContent='⏱ '+t.label+' '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0');$('timers').appendChild(e)});
+}
+setInterval(()=>{
+  const now=Date.now();
+  timers.filter(t=>t.end<=now).forEach(t=>say('Sir, your '+t.label+' timer is complete.'));
+  timers=timers.filter(t=>t.end>now);renderTimers();
+},1000);
+
+// Local commands
+function local(text){
+  const s=text.toLowerCase();
+  let m=s.match(/(?:timer|remind me|countdown).*?(\d+(?:\.\d+)?)\s*(second|sec|minute|min|hour|hr)/);
+  if(m){const n=parseFloat(m[1]),u=m[2];const ms=n*1000*(u.startsWith('h')?3600:u.startsWith('m')?60:1);
+    timers.push({end:Date.now()+ms,label:n+' '+m[2]});renderTimers();
+    return 'Timer set for '+n+' '+m[2]+(n===1?'':'s')+'. Keep this app open so I can alert you.'}
+  if(/cancel.*timer|clear.*timer/.test(s)){timers=[];renderTimers();return 'All timers cleared.'}
+  if(/what('?s| is) the time|what time is it|current time/.test(s))return 'It is '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+'.';
+  if(/what('?s| is) (the )?(date|day)|today'?s date/.test(s))return 'Today is '+new Date().toLocaleDateString([], {weekday:'long',month:'long',day:'numeric',year:'numeric'})+'.';
+  return null;
+}
+
+// Ask Claude
+async function ask(text){
+  if(!sample){return 'My reasoning core is offline in this view. Open the app from your Claude account and grant access, and I can answer anything.'}
+  history.push({role:'user',content:text});
+  const sys="You are J.A.R.V.I.S., a witty, composed, ultra-capable British AI butler. Address the user as 'sir' or 'ma'am' sparingly. Replies are spoken aloud on a phone: keep them to 1-3 short sentences unless asked for more, with no markdown or lists. Be genuinely helpful and accurate.\n\nConversation so far:\n";
+  const convo=history.slice(-10).map(m=>(m.role==='user'?'User: ':'Jarvis: ')+m.content).join('\n');
+  const lim=await sample.limits().catch(()=>({}));
+  const r=await sample(sys+convo+'\nJarvis:',{cache:false,modelTier:'quick',...(lim&&lim.webSearch?{webSearch:true}:{})});
+  history.push({role:'assistant',content:r.text});
+  return {text:r.text,sources:r.sources};
+}
+
+async function send(text){
+  text=text.trim();if(!text)return;
+  add(text,'u');q.value='';status.textContent='PROCESSING…';
+  try{
+    const l=local(text);
+    if(l){say(l)}
+    else{const r=await ask(text);if(typeof r==='string')say(r);else say(r.text,r.sources)}
+  }catch(e){
+    say(e&&e.code==='rate_limited'?'Systems are at capacity, sir. Give me a moment.':e&&e.code==='not_granted'?'I need your permission to think, sir. Tap send again and allow it.':'I seem to have hit a snag, sir. Please try again.');
+  }
+  status.textContent='ONLINE';
+}
+$('f').onsubmit=e=>{e.preventDefault();send(q.value)};
+
+// Voice input: Claude dictation if available, else browser speech recognition
+mic.onclick=async()=>{
+  if(window.speechSynthesis){try{speechSynthesis.cancel()}catch(e){}}
+  if(listening){stopListen();return}
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(SR){
+    rec=new SR();rec.lang=navigator.language||'en-US';rec.interimResults=true;
+    rec.onresult=ev=>{let t='';for(const r of ev.results)t+=r[0].transcript;q.value=t;
+      if(ev.results[ev.results.length-1].isFinal){stopListen();send(t)}};
+    rec.onerror=()=>stopListen();rec.onend=()=>stopListen();
+    try{rec.start();setListen(true)}catch(e){stopListen()}
+    return;
+  }
+  if(dict){
+    try{setListen(true);await dict.start()}catch(e){stopListen();status.textContent='MIC UNAVAILABLE'}
+    return;
+  }
+  status.textContent='VOICE INPUT NOT SUPPORTED HERE — TYPE INSTEAD';
+};
+function setListen(on){listening=on;mic.classList.toggle('on',on);core.classList.toggle('live',on);status.textContent=on?'LISTENING…':'ONLINE'}
+function stopListen(){if(!listening)return;setListen(false);try{rec&&rec.stop()}catch(e){}
+  if(dict&&!rec){dict.stop().then(()=>{const t=q.value;if(t)send(t)}).catch(()=>{})}}
+
+// Capabilities (light up when available)
+(async()=>{
+  try{if(window.claude){sample=await claude.use('sample');dict=await claude.use('dictation');
+    if(dict){dict.onPartial(({text})=>{q.value=(q.dataset.base||'')+text});
+      dict.onFinal(({text})=>{q.value=text});
+      dict.onState(({state})=>{if(state==='idle'&&listening){setListen(false);if(q.value)send(q.value)}})}}}catch(e){}
+})();
+say("Good day. J.A.R.V.I.S. online. Tap the microphone or type, and I'll do my best.");
+</script>
+</body>
+</html>
